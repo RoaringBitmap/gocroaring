@@ -463,6 +463,26 @@ rb.RunOptimize()
 fmt.Println(rb.Cardinality(), rb.Contains(1<<40+5))
 ```
 
+### Operations with a serialized bitmap
+
+You can combine a bitmap with a serialized bitmap (in the portable format, see
+`Write`) without creating a bitmap from it first: use `OrFromBuffer`,
+`AndFromBuffer`, `AndNotFromBuffer` and `XorFromBuffer`, on a `Bitmap` or on a
+`Bitmap64`. They have the same names in the pure Go library.
+
+```go
+rb := gocroaring.New(1, 2, 3)
+buf := gocroaring.New(3, 4).ToBytes()
+n, err := rb.OrFromBuffer(buf) // n is the number of bytes read
+if err != nil {
+	// buf does not contain a valid bitmap, rb is unchanged
+}
+fmt.Println(rb) // {1,2,3,4}
+```
+
+They validate the content of the buffer: you can use them with data from an
+untrusted source.
+
 ### Memory management
 
 Bitmaps and iterators hold memory allocated by C. That memory is released

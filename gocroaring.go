@@ -25,6 +25,7 @@ package gocroaring
 #cgo noescape bitset_free
 #cgo noescape bitset_size_in_words
 #cgo noescape gocroaring_deserialize_validate
+#cgo noescape gocroaring_from_words
 #cgo noescape roaring_bitmap_add
 #cgo noescape roaring_bitmap_add_bulk
 #cgo noescape roaring_bitmap_add_checked
@@ -79,10 +80,14 @@ package gocroaring
 #cgo noescape roaring_bitmap_or_many
 #cgo noescape roaring_bitmap_or_many_heap
 #cgo noescape roaring_bitmap_overwrite
+#cgo noescape roaring_bitmap_portable_and_inplace
+#cgo noescape roaring_bitmap_portable_andnot_inplace
 #cgo noescape roaring_bitmap_portable_deserialize_safe
 #cgo noescape roaring_bitmap_portable_deserialize_size
+#cgo noescape roaring_bitmap_portable_or_inplace
 #cgo noescape roaring_bitmap_portable_serialize
 #cgo noescape roaring_bitmap_portable_size_in_bytes
+#cgo noescape roaring_bitmap_portable_xor_inplace
 #cgo noescape roaring_bitmap_range_cardinality
 #cgo noescape roaring_bitmap_range_cardinality_closed
 #cgo noescape roaring_bitmap_range_uint32_array
@@ -113,6 +118,7 @@ package gocroaring
 #cgo nocallback bitset_free
 #cgo nocallback bitset_size_in_words
 #cgo nocallback gocroaring_deserialize_validate
+#cgo nocallback gocroaring_from_words
 #cgo nocallback roaring_bitmap_add
 #cgo nocallback roaring_bitmap_add_bulk
 #cgo nocallback roaring_bitmap_add_checked
@@ -168,11 +174,15 @@ package gocroaring
 #cgo nocallback roaring_bitmap_or_many
 #cgo nocallback roaring_bitmap_or_many_heap
 #cgo nocallback roaring_bitmap_overwrite
+#cgo nocallback roaring_bitmap_portable_and_inplace
+#cgo nocallback roaring_bitmap_portable_andnot_inplace
 #cgo nocallback roaring_bitmap_portable_deserialize_frozen
 #cgo nocallback roaring_bitmap_portable_deserialize_safe
 #cgo nocallback roaring_bitmap_portable_deserialize_size
+#cgo nocallback roaring_bitmap_portable_or_inplace
 #cgo nocallback roaring_bitmap_portable_serialize
 #cgo nocallback roaring_bitmap_portable_size_in_bytes
+#cgo nocallback roaring_bitmap_portable_xor_inplace
 #cgo nocallback roaring_bitmap_range_cardinality
 #cgo nocallback roaring_bitmap_range_cardinality_closed
 #cgo nocallback roaring_bitmap_range_uint32_array
@@ -214,6 +224,17 @@ static inline roaring_bitmap_t *gocroaring_deserialize_validate(
         return NULL;
     }
     return r;
+}
+
+// The bitset_t refers to the Go slice: we build it in C since we may not pass to
+// C a pointer to Go memory that contains another Go pointer.
+static inline roaring_bitmap_t *gocroaring_from_words(uint64_t *words,
+                                                      size_t n) {
+    bitset_t view;
+    view.array = words;
+    view.arraysize = n;
+    view.capacity = n;
+    return roaring_bitmap_from_bitset(&view);
 }
 */
 import "C"
@@ -1233,6 +1254,82 @@ func ReadPortableFrozenView(b []byte) (*Bitmap, error) {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+// In-place set operations with a serialized bitmap
+////////////////////////////////////////////////////////////////////////////////
+
+// bytesRead converts the answer of the functions that read a serialized bitmap:
+// they return zero if the buffer does not contain a valid bitmap.
+func bytesRead(n C.size_t) (int64, error) {
+	if n == 0 {
+		return 0, ErrDeserialize
+	}
+	return int64(n), nil
+}
+
+// OrFromBuffer computes the union of the current bitmap and a
+// serialized bitmap, in the portable format (see Write), and stores the result
+// in the current bitmap. The serialized bitmap is used directly from the buffer:
+// it is faster than calling Read followed by Or.
+//
+// It returns the number of bytes read, which may be less than len(b). If b does
+// not start with a valid bitmap, it returns zero and an error, and the current
+// bitmap is unchanged. The content is validated before the current bitmap is
+// modified: it is safe with data from an untrusted source.
+//
+// The buffer is not retained. The current bitmap must not be a frozen view.
+func (rb *Bitmap) OrFromBuffer(b []byte) (int64, error) {
+	if len(b) == 0 {
+		return 0, ErrEmptyBuffer
+	}
+	n := C.roaring_bitmap_portable_or_inplace(rb.cpointer, (*C.char)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
+	runtime.KeepAlive(b)
+	runtime.KeepAlive(rb)
+	return bytesRead(n)
+}
+
+// AndFromBuffer computes the intersection of the current bitmap and a
+// serialized bitmap, in the portable format, and stores the result in the
+// current bitmap. The accepted buffers, the returned values and the guarantees
+// are the same as for OrFromBuffer.
+func (rb *Bitmap) AndFromBuffer(b []byte) (int64, error) {
+	if len(b) == 0 {
+		return 0, ErrEmptyBuffer
+	}
+	n := C.roaring_bitmap_portable_and_inplace(rb.cpointer, (*C.char)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
+	runtime.KeepAlive(b)
+	runtime.KeepAlive(rb)
+	return bytesRead(n)
+}
+
+// AndNotFromBuffer computes the difference between the current bitmap and a
+// serialized bitmap, in the portable format, and stores the result in the
+// current bitmap. The accepted buffers, the returned values and the guarantees
+// are the same as for OrFromBuffer.
+func (rb *Bitmap) AndNotFromBuffer(b []byte) (int64, error) {
+	if len(b) == 0 {
+		return 0, ErrEmptyBuffer
+	}
+	n := C.roaring_bitmap_portable_andnot_inplace(rb.cpointer, (*C.char)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
+	runtime.KeepAlive(b)
+	runtime.KeepAlive(rb)
+	return bytesRead(n)
+}
+
+// XorFromBuffer computes the symmetric difference between the current bitmap and a
+// serialized bitmap, in the portable format, and stores the result in the
+// current bitmap. The accepted buffers, the returned values and the guarantees
+// are the same as for OrFromBuffer.
+func (rb *Bitmap) XorFromBuffer(b []byte) (int64, error) {
+	if len(b) == 0 {
+		return 0, ErrEmptyBuffer
+	}
+	n := C.roaring_bitmap_portable_xor_inplace(rb.cpointer, (*C.char)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
+	runtime.KeepAlive(b)
+	runtime.KeepAlive(rb)
+	return bytesRead(n)
+}
+
+////////////////////////////////////////////////////////////////////////////////
 // Conversion
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -1288,6 +1385,26 @@ func (rb *Bitmap) ToDenseBitset() ([]uint64, error) {
 		copy(answer, unsafe.Slice((*uint64)(unsafe.Pointer(bs.array)), words))
 	}
 	return answer, nil
+}
+
+// FromDenseBitset creates a bitmap from an uncompressed bitset, in the format of
+// ToDenseBitset: value x is present when bit x%64 of word x/64 is set. The slice
+// is not retained. It returns an error if a bit is set at position 1<<32 or
+// beyond, since such a value does not fit in a Bitmap, or if the memory
+// allocation fails.
+//
+// You may want to call RunOptimize on the result if there are long runs of set
+// bits.
+func FromDenseBitset(words []uint64) (*Bitmap, error) {
+	if len(words) == 0 {
+		return New(), nil
+	}
+	p := C.gocroaring_from_words((*C.uint64_t)(unsafe.Pointer(&words[0])), C.size_t(len(words)))
+	runtime.KeepAlive(words)
+	if p == nil {
+		return nil, errors.New("failed to convert the bitset to a bitmap")
+	}
+	return wrap(p), nil
 }
 
 ////////////////////////////////////////////////////////////////////////////////

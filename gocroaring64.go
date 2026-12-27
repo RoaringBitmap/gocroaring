@@ -57,10 +57,14 @@ package gocroaring
 #cgo noescape roaring64_bitmap_or_cardinality
 #cgo noescape roaring64_bitmap_or_inplace
 #cgo noescape roaring64_bitmap_overwrite
+#cgo noescape roaring64_bitmap_portable_and_inplace
+#cgo noescape roaring64_bitmap_portable_andnot_inplace
 #cgo noescape roaring64_bitmap_portable_deserialize_safe
 #cgo noescape roaring64_bitmap_portable_deserialize_size
+#cgo noescape roaring64_bitmap_portable_or_inplace
 #cgo noescape roaring64_bitmap_portable_serialize
 #cgo noescape roaring64_bitmap_portable_size_in_bytes
+#cgo noescape roaring64_bitmap_portable_xor_inplace
 #cgo noescape roaring64_bitmap_range_cardinality
 #cgo noescape roaring64_bitmap_range_closed_cardinality
 #cgo noescape roaring64_bitmap_rank
@@ -128,11 +132,15 @@ package gocroaring
 #cgo nocallback roaring64_bitmap_or_cardinality
 #cgo nocallback roaring64_bitmap_or_inplace
 #cgo nocallback roaring64_bitmap_overwrite
+#cgo nocallback roaring64_bitmap_portable_and_inplace
+#cgo nocallback roaring64_bitmap_portable_andnot_inplace
 #cgo nocallback roaring64_bitmap_portable_deserialize_frozen
 #cgo nocallback roaring64_bitmap_portable_deserialize_safe
 #cgo nocallback roaring64_bitmap_portable_deserialize_size
+#cgo nocallback roaring64_bitmap_portable_or_inplace
 #cgo nocallback roaring64_bitmap_portable_serialize
 #cgo nocallback roaring64_bitmap_portable_size_in_bytes
+#cgo nocallback roaring64_bitmap_portable_xor_inplace
 #cgo nocallback roaring64_bitmap_range_cardinality
 #cgo nocallback roaring64_bitmap_range_closed_cardinality
 #cgo nocallback roaring64_bitmap_rank
@@ -974,6 +982,73 @@ func ReadPortableFrozenView64(b []byte) (*Bitmap64, error) {
 	rb := wrap64(p)
 	rb.pinned = &b[0]
 	return rb, nil
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// In-place set operations with a serialized bitmap
+////////////////////////////////////////////////////////////////////////////////
+
+// OrFromBuffer computes the union of the current bitmap and a
+// serialized bitmap, in the portable format (see Write), and stores the result
+// in the current bitmap. The serialized bitmap is used directly from the buffer:
+// it is faster than calling Read64 followed by Or.
+//
+// It returns the number of bytes read, which may be less than len(b). If b does
+// not start with a valid bitmap, it returns zero and an error, and the current
+// bitmap is unchanged. The content is validated before the current bitmap is
+// modified: it is safe with data from an untrusted source.
+//
+// The buffer is not retained. The current bitmap must not be a frozen view.
+func (rb *Bitmap64) OrFromBuffer(b []byte) (int64, error) {
+	if len(b) == 0 {
+		return 0, ErrEmptyBuffer
+	}
+	n := C.roaring64_bitmap_portable_or_inplace(rb.cpointer, (*C.char)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
+	runtime.KeepAlive(b)
+	runtime.KeepAlive(rb)
+	return bytesRead(n)
+}
+
+// AndFromBuffer computes the intersection of the current bitmap and a
+// serialized bitmap, in the portable format, and stores the result in the
+// current bitmap. The accepted buffers, the returned values and the guarantees
+// are the same as for OrFromBuffer.
+func (rb *Bitmap64) AndFromBuffer(b []byte) (int64, error) {
+	if len(b) == 0 {
+		return 0, ErrEmptyBuffer
+	}
+	n := C.roaring64_bitmap_portable_and_inplace(rb.cpointer, (*C.char)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
+	runtime.KeepAlive(b)
+	runtime.KeepAlive(rb)
+	return bytesRead(n)
+}
+
+// AndNotFromBuffer computes the difference between the current bitmap and a
+// serialized bitmap, in the portable format, and stores the result in the
+// current bitmap. The accepted buffers, the returned values and the guarantees
+// are the same as for OrFromBuffer.
+func (rb *Bitmap64) AndNotFromBuffer(b []byte) (int64, error) {
+	if len(b) == 0 {
+		return 0, ErrEmptyBuffer
+	}
+	n := C.roaring64_bitmap_portable_andnot_inplace(rb.cpointer, (*C.char)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
+	runtime.KeepAlive(b)
+	runtime.KeepAlive(rb)
+	return bytesRead(n)
+}
+
+// XorFromBuffer computes the symmetric difference between the current bitmap and a
+// serialized bitmap, in the portable format, and stores the result in the
+// current bitmap. The accepted buffers, the returned values and the guarantees
+// are the same as for OrFromBuffer.
+func (rb *Bitmap64) XorFromBuffer(b []byte) (int64, error) {
+	if len(b) == 0 {
+		return 0, ErrEmptyBuffer
+	}
+	n := C.roaring64_bitmap_portable_xor_inplace(rb.cpointer, (*C.char)(unsafe.Pointer(&b[0])), C.size_t(len(b)))
+	runtime.KeepAlive(b)
+	runtime.KeepAlive(rb)
+	return bytesRead(n)
 }
 
 ////////////////////////////////////////////////////////////////////////////////
